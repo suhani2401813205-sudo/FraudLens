@@ -102,7 +102,7 @@
     <div class="page">
       <div class="section-head">
         <div class="section-title">Fraud ring network</div>
-        <div class="section-note" id="ring-count-note">Grouped from high-risk transactions seen this session — heuristic, not GNN-based</div>
+        <div class="section-note" id="ring-count-note">Grouped from flagged (Medium and High) transactions seen this session — heuristic, not GNN-based</div>
       </div>
       <div class="network-layout">
         <div class="graph-column">
@@ -113,7 +113,7 @@
               <span><span class="swatch" style="height:2px; background:#E5484D; align-self:center;"></span>Largest transfer in ring</span>
               <span style="margin-left:auto;">Hover a node to trace its connections · click for its transaction list</span>
             </div>
-            <div class="empty-state" id="graph-empty">No rings yet — rings form once two or more high-risk transactions share an account. Run the replay script to generate live traffic.</div>
+            <div class="empty-state" id="graph-empty">No rings yet — rings form once two or more flagged transactions share an account. Click “Inject fraud demo” on the Live Monitor to generate some.</div>
             <svg width="100%" height="100%" viewBox="0 0 560 420" id="graph-svg" style="display:none;"></svg>
           </div>
 
@@ -182,12 +182,14 @@
   let nextRingNumber = 1;
 
   function buildRings(transactions) {
-    const highRisk = transactions.filter((t) => riskPillClass(t.risk_score || 0) === "high");
+    // Rings are built from every flagged transaction (Medium or High), so a
+    // mule pattern's earlier, lower-scored legs still join their ring.
+    const flagged = transactions.filter((t) => riskPillClass(t.risk_score || 0) !== "low");
     const uf = new UnionFind();
-    highRisk.forEach((t) => uf.union(t.nameOrig, t.nameDest));
+    flagged.forEach((t) => uf.union(t.nameOrig, t.nameDest));
 
     const groups = new Map(); // root -> { nodes:Set, edges:[] }
-    highRisk.forEach((t) => {
+    flagged.forEach((t) => {
       const root = uf.find(t.nameOrig);
       if (!groups.has(root)) groups.set(root, { nodes: new Set(), edges: [] });
       const g = groups.get(root);
@@ -199,7 +201,7 @@
     const now = Date.now();
 
     const rings = [...groups.values()]
-      .filter((g) => g.edges.length >= 2) // a single isolated high-risk transaction isn't a "ring" on its own
+      .filter((g) => g.edges.length >= 2) // a single isolated flagged transaction isn't a "ring" on its own
       .map((g) => {
         const nodes = [...g.nodes];
         const stableKey = [...nodes].sort().join("|");
@@ -474,7 +476,7 @@
     const all = getStoredTransactions();
     currentRings = buildRings(all);
     document.getElementById("ring-count-note").textContent =
-      `${currentRings.length} ring(s) grouped from ${all.filter(t => riskPillClass(t.risk_score || 0) === "high").length} high-risk transactions this session — heuristic, not GNN-based`;
+      `${currentRings.length} ring(s) grouped from ${all.filter(t => riskPillClass(t.risk_score || 0) !== "low").length} flagged transactions this session — heuristic, not GNN-based`;
 
     if (!currentRings.find((r) => r.id === selectedRingId)) {
       selectedRingId = currentRings.length ? currentRings[0].id : null;

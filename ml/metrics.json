@@ -1,0 +1,88 @@
+{
+  "test_rows": 1272524,
+  "fraud_rows": 1643,
+  "fraud_rate_pct": 0.1291,
+  "threshold": 0.5,
+  "confusion_matrix": {
+    "tn": 1270881,
+    "fp": 0,
+    "fn": 4,
+    "tp": 1639
+  },
+  "precision": 1.0,
+  "recall": 0.9976,
+  "f1": 0.9988,
+  "pr_auc": 0.9976,
+  "roc_auc": 0.9988,
+  "by_threshold": {
+    "0.2": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.3": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.4": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.5": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.6": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.7": {
+      "precision": 1.0,
+      "recall": 0.9976,
+      "flagged": 1639
+    },
+    "0.8": {
+      "precision": 1.0,
+      "recall": 0.9921,
+      "flagged": 1630
+    }
+  },
+  "top_features": [
+    {
+      "feature": "orig_balance_error",
+      "importance": 0.3547
+    },
+    {
+      "feature": "balance_change_orig",
+      "importance": 0.2271
+    },
+    {
+      "feature": "newbalanceOrig",
+      "importance": 0.128
+    },
+    {
+      "feature": "oldbalanceOrg",
+      "importance": 0.0881
+    },
+    {
+      "feature": "amount",
+      "importance": 0.0485
+    },
+    {
+      "feature": "type_PAYMENT",
+      "importance": 0.0393
+    },
+    {
+      "feature": "step",
+      "importance": 0.0225
+    },
+    {
+      "feature": "balance_change_dest",
+      "importance": 0.0192
+    }
+  ]
+}
