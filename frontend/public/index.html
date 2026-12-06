@@ -46,13 +46,14 @@
     <div class="topbar">
       <div class="topbar-title">NovaBank · <strong>Live Transaction Monitor</strong></div>
       <div class="topbar-right">
-        <button id="demo-btn" onclick="handleDemoClick()" style="padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid var(--accent); background:var(--accent-dim); color:var(--accent); cursor:pointer; font-family:inherit; white-space:nowrap;">▶ Run Live Demo</button>
+        <button id="demo-btn" onclick="handleDemoClick()" style="padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid var(--accent); background:var(--accent-dim); color:var(--accent); cursor:pointer; font-family:inherit; white-space:nowrap;">▶ Inject fraud demo</button>
         <span class="live-dot offline" id="live-dot"><span class="pulse"></span><span id="stream-status-text">Connecting...</span></span>
         <input class="search" placeholder="Search account or txn ID" id="search-box">
       </div>
     </div>
 
     <div class="page">
+      <div id="demo-banner" style="margin-bottom:14px; padding:10px 14px; border-radius:8px; font-size:12.5px; line-height:1.5; border:1px solid var(--border, #2a3140); background:var(--accent-dim); color:inherit;"></div>
       <div class="kpi-row">
         <div class="kpi">
           <div class="kpi-label">Transactions received</div>
@@ -62,12 +63,12 @@
         <div class="kpi">
           <div class="kpi-label">Flagged as fraud</div>
           <div class="kpi-value" id="kpi-flagged">0</div>
-          <div class="kpi-sub" id="kpi-flagged-pct">0% of volume</div>
+          <div class="kpi-sub" id="kpi-flagged-pct">no data yet</div>
         </div>
         <div class="kpi high">
           <div class="kpi-label">High risk (session)</div>
           <div class="kpi-value" id="kpi-high">0</div>
-          <div class="kpi-sub">risk score &gt; 75</div>
+          <div class="kpi-sub" id="kpi-high-sub">risk score &ge; 75</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Avg risk score</div>
@@ -102,7 +103,7 @@
           </thead>
           <tbody id="live-feed-body"></tbody>
         </table>
-        <div class="empty-state" id="empty-state">No transactions yet — click <strong>"▶ Run Live Demo"</strong> above (no setup needed), or run <code>python replay.py</code> locally in the <code>ml/</code> folder.</div>
+        <div class="empty-state" id="empty-state">Waiting for the first transaction… the simulated stream starts automatically once the servers are awake.</div>
       </div>
     </div>
   </div>
@@ -215,8 +216,8 @@
     // set once in addStoredTransaction) — falls back to "now" only for
     // transactions saved before this fix existed.
     const time = txn._receivedAt
-      ? new Date(txn._receivedAt).toLocaleTimeString()
-      : new Date().toLocaleTimeString();
+      ? new Date(txn._receivedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })
+      : new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" });
     const riskCls = riskPillClass(txn.risk_score || 0);
 
     const row = document.createElement("tr");
@@ -239,15 +240,18 @@
     document.getElementById("kpi-total").textContent = totalCount;
     document.getElementById("kpi-flagged").textContent = flaggedCount;
     document.getElementById("kpi-high").textContent = highCount;
-    const pct = totalCount ? ((flaggedCount / totalCount) * 100).toFixed(1) : "0";
-    document.getElementById("kpi-flagged-pct").textContent = `${pct}% of volume`;
+    document.getElementById("kpi-high-sub").innerHTML = `risk score &ge; ${getSettings().highThreshold}`;
+    const pct = totalCount ? ((flaggedCount / totalCount) * 100).toFixed(1) : null;
+    document.getElementById("kpi-flagged-pct").textContent =
+      pct === null ? "no data yet"
+      : `${pct}% of volume${window.__demoMode === "fraud" ? " · demo mix, not the real fraud rate" : ""}`;
     document.getElementById("kpi-avg-risk").textContent = totalCount ? (riskSum / totalCount).toFixed(1) : "0";
   }
 
   function handleTxn(txn) {
     totalCount += 1;
     if (txn.prediction === "Fraud") flaggedCount += 1;
-    if ((txn.risk_score || 0) > 75) highCount += 1;
+    if (riskPillClass(txn.risk_score || 0) === "high") highCount += 1;
     riskSum += (txn.risk_score || 0);
     document.getElementById("kpi-step").textContent = `latest: step ${txn.step}`;
     updateKPIs();
@@ -268,7 +272,7 @@
     existing.forEach((txn) => {
       totalCount += 1;
       if (txn.prediction === "Fraud") flaggedCount += 1;
-      if ((txn.risk_score || 0) > 75) highCount += 1;
+      if (riskPillClass(txn.risk_score || 0) === "high") highCount += 1;
       riskSum += (txn.risk_score || 0);
       renderRow(txn);
       updateCharts(txn);
@@ -291,40 +295,39 @@
   });
 
   // ---------- Run Live Demo button ----------
-  let demoRunning = false;
+  let fraudMode = false;
 
-  function setDemoButtonState(running) {
-    demoRunning = running;
+  const BANNER_NORMAL = `<strong>Simulated stream · normal traffic.</strong> In real data, fraud is extremely rare (about 0.13% of transactions), so a live feed can run for minutes without a single alert. Click <strong>▶ Inject fraud demo</strong> to add realistic mule-account fraud patterns and see how FraudLens detects, explains and groups them.`;
+  const BANNER_FRAUD = `<strong>Demo mode · fraud patterns are being injected.</strong> Real traffic would be ~99.9% normal. Open a High-risk row for its SHAP explanation, or check Network View for the mule rings. Demo mode ends automatically after 10 minutes.`;
+
+  function setDemoButtonState(isFraud) {
+    fraudMode = isFraud;
+    window.__demoMode = isFraud ? "fraud" : "normal";
     const btn = document.getElementById("demo-btn");
-    btn.disabled = false; // stays clickable: while running it becomes a Stop button
-    btn.textContent = running ? "■ Stop demo" : "▶ Run Live Demo";
+    btn.disabled = false;
+    btn.textContent = isFraud ? "■ Back to normal traffic" : "▶ Inject fraud demo";
     btn.style.opacity = "1";
     btn.style.cursor = "pointer";
+    document.getElementById("demo-banner").innerHTML = isFraud ? BANNER_FRAUD : BANNER_NORMAL;
   }
+  setDemoButtonState(false);
 
   async function handleDemoClick() {
-    if (demoRunning) {
-      try {
-        await stopLiveDemo(); // the button flips back when the server reports demoStatus
-      } catch (err) {
-        alert(`Couldn't stop demo: ${err.message}`);
-      }
-      return;
-    }
-    setDemoButtonState(true);
     try {
-      await startLiveDemo();
-    } catch (err) {
-      // 409 = a run is already going (e.g. page was reloaded mid-demo): just show Stop.
-      if (!/already in progress/i.test(err.message)) {
-        alert(`Couldn't start demo: ${err.message}`);
+      if (fraudMode) {
+        await stopLiveDemo();
         setDemoButtonState(false);
+      } else {
+        await startLiveDemo();
+        setDemoButtonState(true);
       }
+    } catch (err) {
+      alert(`Couldn't change demo mode: ${err.message}\n\nThe servers may still be waking up (free tier) — wait ~30s and try again.`);
     }
   }
 
   document.addEventListener("fraudlens:demoStatus", (e) => {
-    setDemoButtonState(e.detail.running);
+    setDemoButtonState(e.detail.running ? e.detail.mode === "fraud" : false);
     const lastRun = e.detail.lastRun;
     if (lastRun && lastRun.success === 0 && lastRun.failed > 0) {
       alert(

@@ -178,7 +178,7 @@
   let nextRingNumber = 1;
 
   function buildRings(transactions) {
-    const highRisk = transactions.filter((t) => (t.risk_score || 0) >= 75);
+    const highRisk = transactions.filter((t) => riskPillClass(t.risk_score || 0) === "high");
     const uf = new UnionFind();
     highRisk.forEach((t) => uf.union(t.nameOrig, t.nameDest));
 
@@ -254,7 +254,7 @@
     const range = Math.max(ring.maxStep - ring.minStep, 1);
     const ticks = ring.edges.map((e) => {
       const x = ((e.step - ring.minStep) / range) * (w - 8) + 4;
-      const color = (e.risk_score || 0) >= 75 ? "#E5484D" : "#E3A73E";
+      const color = riskPillClass(e.risk_score || 0) === "high" ? "#E5484D" : "#E3A73E";
       return `<circle cx="${x}" cy="${h / 2}" r="3" fill="${color}"/>`;
     }).join("");
     return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -470,7 +470,7 @@
     const all = getStoredTransactions();
     currentRings = buildRings(all);
     document.getElementById("ring-count-note").textContent =
-      `${currentRings.length} ring(s) grouped from ${all.filter(t => (t.risk_score||0) >= 75).length} high-risk transactions this session — heuristic, not GNN-based`;
+      `${currentRings.length} ring(s) grouped from ${all.filter(t => riskPillClass(t.risk_score || 0) === "high").length} high-risk transactions this session — heuristic, not GNN-based`;
 
     if (!currentRings.find((r) => r.id === selectedRingId)) {
       selectedRingId = currentRings.length ? currentRings[0].id : null;

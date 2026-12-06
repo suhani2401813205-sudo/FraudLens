@@ -180,15 +180,36 @@ function initLiveStore() {
     return;
   }
 
+  // Render's free tier sleeps when idle; the first connection can take up to a minute.
+  setStatus(false, "Waking up servers… this can take up to a minute");
+
   const socket = io(NODE_URL);
 
-  socket.on("connect", () => setStatus(true, "Stream connected — waiting for transactions"));
-  socket.on("disconnect", () => setStatus(false, "Stream disconnected — is the Node backend running?"));
-  socket.on("connect_error", () => setStatus(false, `Could not connect to ${NODE_URL} — start the Node backend first`));
+  function streamLabel() {
+    return window.__demoMode === "fraud"
+      ? "Demo mode · fraud patterns injected"
+      : "Simulated stream · normal traffic";
+  }
+
+  socket.on("connect", async () => {
+    setStatus(true, "Connected — starting simulated stream");
+    // Start the (normal-traffic) stream so the dashboard is alive on first view.
+    // Idempotent: harmless if it is already running.
+    try {
+      await fetch(`${NODE_URL}/api/demo/start`, { method: "POST" });
+      const status = await (await fetch(`${NODE_URL}/api/demo/status`)).json();
+      window.__demoMode = status.mode;
+      document.dispatchEvent(new CustomEvent("fraudlens:demoStatus", { detail: status }));
+    } catch {
+      /* the socket status text already tells the user what is going on */
+    }
+  });
+  socket.on("disconnect", () => setStatus(false, "Disconnected — reconnecting…"));
+  socket.on("connect_error", () => setStatus(false, "Waking up servers… this can take up to a minute"));
 
   // routes/predict.js emits io.emit("transaction", {...transaction, ...result})
   socket.on("transaction", (txn) => {
-    setStatus(true, "Replaying held-out transactions in time order");
+    setStatus(true, streamLabel());
     const stored = addStoredTransaction(txn);
     if (!stored) return; // duplicate — already in the store, don't double-count it anywhere
     maybeNotify(stored);
@@ -210,6 +231,8 @@ function initLiveStore() {
   // routes/demo.js emits io.emit("demoStatus", {running, startedAt}) when
   // the bundled "Run Live Demo" button starts/finishes a self-contained run
   socket.on("demoStatus", (status) => {
+    window.__demoMode = status.mode;
+    setStatus(true, streamLabel());
     document.dispatchEvent(new CustomEvent("fraudlens:demoStatus", { detail: status }));
   });
 }
@@ -250,18 +273,18 @@ async function fetchRecentActions(limit = 20) {
   return response.json();
 }
 
-// ---------- Live demo trigger (backend replays a small bundled dataset — no local terminal needed) ----------
-async function startLiveDemo() {
-  const response = await fetch(`${NODE_URL}/api/demo/start`, { method: "POST" });
+// ---------- Demo mode triggers (backend simulates the stream — no local terminal needed) ----------
+async function startLiveDemo() { // switch to fraud-injection mode
+  const response = await fetch(`${NODE_URL}/api/demo/inject`, { method: "POST" });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || `Could not start demo (${response.status})`);
   return body;
 }
 
-async function stopLiveDemo() {
-  const response = await fetch(`${NODE_URL}/api/demo/stop`, { method: "POST" });
+async function stopLiveDemo() { // back to normal traffic (the stream itself keeps running)
+  const response = await fetch(`${NODE_URL}/api/demo/normal`, { method: "POST" });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Could not stop demo (${response.status})`);
+  if (!response.ok) throw new Error(body.error || `Could not switch to normal traffic (${response.status})`);
   return body;
 }
 

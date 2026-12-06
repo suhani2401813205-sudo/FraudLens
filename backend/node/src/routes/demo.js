@@ -1,20 +1,28 @@
 // src/routes/demo.js
 // -----------------------------------------------------------------------
-// POST /api/demo/start  - starts an endless demo stream
-// POST /api/demo/stop   - stops it
-// GET  /api/demo/status - current state
+// One simulated transaction stream with two modes:
 //
-// Phase 1: replays the small curated scenario (data/demo-transactions.json)
-// Phase 2: keeps going forever with generated traffic: ordinary
-//          transactions plus an injected mule-fraud pattern every ~8-12
-//          transactions (see services/demoGenerator.js).
+//   "normal" - ordinary traffic only (what real data looks like: fraud is
+//              ~0.13% of PaySim, so a faithful stream shows almost no alerts)
+//   "fraud"  - same traffic PLUS injected fraud patterns, so a visitor can
+//              see detection, SHAP explanations and rings without waiting.
+//              Starts with the curated scenario (data/demo-transactions.json),
+//              then a mule pattern every ~8-12 transactions.
 //
-// Every transaction goes through the SAME real path as a normal
-// /api/predict call (mlService.getPrediction + io.emit), so the model
-// genuinely scores each one - only the inputs are generated.
+// Endpoints:
+//   POST /api/demo/start   start the stream in normal mode (idempotent;
+//                          the dashboard calls this on page load)
+//   POST /api/demo/inject  switch to fraud-injection mode (starts the stream if needed)
+//   POST /api/demo/normal  switch back to normal traffic
+//   POST /api/demo/stop    stop the stream completely
+//   GET  /api/demo/status  { running, mode }
 //
-// The loop stops by itself when: the user clicks Stop, 10 minutes pass,
-// or no dashboard is connected any more (saves the free-tier servers).
+// Every transaction goes through the SAME real path as /api/predict
+// (mlService.getPrediction + io.emit), so the model genuinely scores each
+// one - only the inputs are generated.
+//
+// Saves the free-tier servers: the stream ends when no dashboard is
+// connected, and fraud mode reverts to normal after 10 minutes.
 
 const express = require("express");
 const fs = require("fs");
@@ -27,125 +35,137 @@ const settingsRoutes = require("./settings");
 const DEMO_DATA_PATH = path.join(__dirname, "..", "..", "data", "demo-transactions.json");
 const curated = JSON.parse(fs.readFileSync(DEMO_DATA_PATH, "utf-8")).sort((a, b) => a.step - b.step);
 
-const SECONDS_PER_STEP = 1.0;      // pacing of the curated scenario
-const MAX_CURATED_GAP_MS = 4000;   // never wait longer than this between curated rows
-const LOOP_DELAY_MIN_MS = 1500;    // generated phase: one transaction every 1.5-3.5 s
-const LOOP_DELAY_MAX_MS = 3500;
-const PATTERN_EVERY_MIN = 8;       // ordinary transactions between injected fraud patterns
-const PATTERN_EVERY_MAX = 12;
-const MAX_RUN_MS = 10 * 60 * 1000; // auto-pause after 10 minutes
+const NORMAL_DELAY = [2000, 4000];     // ms between transactions in normal mode
+const FRAUD_DELAY = [1500, 3500];      // ms between transactions in fraud mode
+const PATTERN_EVERY = [8, 12];         // ordinary txns between injected fraud patterns
+const FRAUD_MODE_MAX_MS = 10 * 60 * 1000;
 
-let demoState = { running: false, startedAt: null };
+// Unique per server start, so account names never collide with rows a
+// browser stored from an earlier run (the dashboard de-duplicates on
+// step + accounts + amount).
+const BOOT = randInt(1000, 9999);
+
+let state = { running: false, mode: "normal" };
 let stopRequested = false;
-let runNumber = 0;     // makes account names unique per run
+let fraudSince = 0;
+let injectCount = 0;
 let patternCount = 0;
-let stepCursor = 0;    // keeps "step" increasing across runs, so the dashboard's
-                       // de-duplication (same step/accounts/amount) never drops a re-run
+let stepCursor = 0;
+let queue = []; // upcoming injected slots: function(step) -> txn, or null = ordinary txn
+let untilPattern = randInt(...PATTERN_EVERY);
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function publicState() {
+  return { running: state.running, mode: state.mode };
 }
 
-async function runDemo(io) {
-  runNumber += 1;
-  const run = runNumber;
-  const startedMs = Date.now();
+function setMode(io, mode) {
+  state.mode = mode;
+  if (mode === "fraud") {
+    injectCount += 1;
+    fraudSince = Date.now();
+    untilPattern = randInt(...PATTERN_EVERY);
+    // Curated scenario first: three named mule rings, in order.
+    const tag = `${BOOT}_${injectCount}`;
+    queue = curated.map((t) => (step) => ({
+      ...t,
+      step,
+      nameOrig: t.nameOrig.startsWith("C_") ? `${t.nameOrig}_${tag}` : t.nameOrig,
+      nameDest: t.nameDest.startsWith("C_") ? `${t.nameDest}_${tag}` : t.nameDest,
+    }));
+  } else {
+    queue = [];
+  }
+  io.emit("demoStatus", publicState());
+}
+
+async function streamLoop(io) {
+  state.running = true;
   stopRequested = false;
-  let stoppedBy = "finished";
-  let success = 0, failed = 0, lastError = null;
-
-  demoState = { running: true, startedAt: new Date(startedMs).toISOString(), runNumber: run };
-  io.emit("demoStatus", demoState);
-
-  // Returns true when the loop should end, and remembers why.
-  function shouldStop() {
-    if (stopRequested) { stoppedBy = "user"; return true; }
-    if (Date.now() - startedMs > MAX_RUN_MS) { stoppedBy = "timeout"; return true; }
-    if (io.engine.clientsCount === 0) { stoppedBy = "no-viewers"; return true; }
-    return false;
-  }
-
-  async function score(transaction) {
-    if (!settingsRoutes.getSettings().modelEnabled) return; // detection toggled off in Alerts & Rules
-    try {
-      const result = await getPrediction(transaction);
-      io.emit("transaction", { ...transaction, ...result });
-      success += 1;
-    } catch (err) {
-      failed += 1;
-      lastError = err.message;
-      console.error("Demo run: prediction failed for one transaction:", err.message);
-      // Keep going - one failed call (e.g. a cold-starting ML service)
-      // shouldn't kill the whole demo.
-    }
-  }
+  io.emit("demoStatus", publicState());
+  let success = 0, failed = 0, lastError = null, stoppedBy = "finished";
 
   try {
-    // ---- Phase 1: curated scenario, shifted past earlier runs ----
-    const stepBase = stepCursor;
-    let lastOrigStep = null;
-    for (const t of curated) {
-      if (shouldStop()) break;
-      if (lastOrigStep !== null) {
-        const gap = Math.max(t.step - lastOrigStep, 0) * SECONDS_PER_STEP * 1000;
-        await sleep(Math.min(gap, MAX_CURATED_GAP_MS));
-        if (shouldStop()) break;
+    while (true) {
+      if (stopRequested) { stoppedBy = "user"; break; }
+      if (io.engine.clientsCount === 0) { stoppedBy = "no-viewers"; break; }
+      if (state.mode === "fraud" && Date.now() - fraudSince > FRAUD_MODE_MAX_MS) {
+        setMode(io, "normal"); // auto-revert, keep the stream alive
       }
-      lastOrigStep = t.step;
-      const tx = { ...t, step: t.step + stepBase };
-      if (run > 1) { // keep scenario accounts unique per run
-        if (tx.nameOrig.startsWith("C_")) tx.nameOrig += `_r${run}`;
-        if (tx.nameDest.startsWith("C_")) tx.nameDest += `_r${run}`;
-      }
-      stepCursor = Math.max(stepCursor, tx.step);
-      await score(tx);
-    }
 
-    // ---- Phase 2: endless generated stream ----
-    const queue = []; // upcoming slots of an injected fraud pattern (null = ordinary txn)
-    let untilPattern = randInt(PATTERN_EVERY_MIN, PATTERN_EVERY_MAX);
-    while (!shouldStop()) {
-      await sleep(randInt(LOOP_DELAY_MIN_MS, LOOP_DELAY_MAX_MS));
-      if (shouldStop()) break;
+      const [lo, hi] = state.mode === "fraud" ? FRAUD_DELAY : NORMAL_DELAY;
+      await sleep(randInt(lo, hi));
+      if (stopRequested) { stoppedBy = "user"; break; }
 
       stepCursor += randInt(1, 3);
-      if (queue.length === 0 && --untilPattern <= 0) {
-        patternCount += 1;
-        queue.push(...buildMulePattern(`R${run}_${patternCount}`));
-        untilPattern = randInt(PATTERN_EVERY_MIN, PATTERN_EVERY_MAX);
+      let transaction;
+      if (state.mode === "fraud") {
+        if (queue.length === 0 && --untilPattern <= 0) {
+          patternCount += 1;
+          queue.push(...buildMulePattern(`R${BOOT}_${patternCount}`));
+          untilPattern = randInt(...PATTERN_EVERY);
+        }
+        const slot = queue.length > 0 ? queue.shift() : null;
+        transaction = slot ? slot(stepCursor) : makeNormal(stepCursor);
+      } else {
+        transaction = makeNormal(stepCursor);
       }
-      const slot = queue.length > 0 ? queue.shift() : null;
-      await score(slot ? slot(stepCursor) : makeNormal(stepCursor));
+
+      if (!settingsRoutes.getSettings().modelEnabled) continue; // detection toggled off in Alerts & Rules
+      try {
+        const result = await getPrediction(transaction);
+        io.emit("transaction", { ...transaction, ...result });
+        success += 1;
+      } catch (err) {
+        failed += 1;
+        lastError = err.message;
+        console.error("Demo stream: prediction failed for one transaction:", err.message);
+        // Keep going - e.g. a cold-starting ML service shouldn't end the stream.
+      }
     }
   } finally {
-    demoState = {
-      running: false,
-      startedAt: null,
-      lastRun: { total: success + failed, success, failed, lastError, stoppedBy },
-    };
-    io.emit("demoStatus", demoState);
+    state = { running: false, mode: "normal", lastRun: { total: success + failed, success, failed, lastError, stoppedBy } };
+    queue = [];
+    io.emit("demoStatus", { ...publicState(), lastRun: state.lastRun });
   }
+}
+
+function ensureRunning(io) {
+  if (state.running) {
+    stopRequested = false; // cancels a stop that hasn't been noticed yet
+    return;
+  }
+  streamLoop(io).catch((err) => console.error("Demo stream crashed:", err));
 }
 
 router.post("/demo/start", (req, res) => {
-  if (demoState.running) {
-    return res.status(409).json({ error: "A demo run is already in progress" });
-  }
   const io = req.app.get("io");
-  runDemo(io).catch((err) => console.error("Demo run crashed:", err));
-  res.status(202).json({ message: "Demo started - runs until you stop it (auto-stops after 10 minutes)" });
+  ensureRunning(io);
+  res.status(state.running ? 200 : 202).json(publicState());
+});
+
+router.post("/demo/inject", (req, res) => {
+  const io = req.app.get("io");
+  ensureRunning(io);
+  if (state.mode !== "fraud") setMode(io, "fraud");
+  res.json(publicState());
+});
+
+router.post("/demo/normal", (req, res) => {
+  const io = req.app.get("io");
+  if (state.running && state.mode !== "normal") setMode(io, "normal");
+  res.json(publicState());
 });
 
 router.post("/demo/stop", (req, res) => {
-  if (!demoState.running) {
-    return res.json({ message: "No demo is running" });
-  }
+  if (!state.running) return res.json({ message: "No demo is running" });
   stopRequested = true; // the loop notices within a few seconds
-  res.json({ message: "Stopping demo" });
+  res.json({ message: "Stopping" });
 });
 
 router.get("/demo/status", (req, res) => {
-  res.json(demoState);
+  res.json(publicState());
 });
 
 module.exports = router;
