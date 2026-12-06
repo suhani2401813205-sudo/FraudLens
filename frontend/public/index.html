@@ -46,7 +46,7 @@
     <div class="topbar">
       <div class="topbar-title">NovaBank · <strong>Live Transaction Monitor</strong></div>
       <div class="topbar-right">
-        <button id="demo-btn" onclick="handleStartDemo()" style="padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid var(--accent); background:var(--accent-dim); color:var(--accent); cursor:pointer; font-family:inherit; white-space:nowrap;">▶ Run Live Demo</button>
+        <button id="demo-btn" onclick="handleDemoClick()" style="padding:7px 14px; border-radius:6px; font-size:12.5px; font-weight:600; border:1px solid var(--accent); background:var(--accent-dim); color:var(--accent); cursor:pointer; font-family:inherit; white-space:nowrap;">▶ Run Live Demo</button>
         <span class="live-dot offline" id="live-dot"><span class="pulse"></span><span id="stream-status-text">Connecting...</span></span>
         <input class="search" placeholder="Search account or txn ID" id="search-box">
       </div>
@@ -291,21 +291,35 @@
   });
 
   // ---------- Run Live Demo button ----------
+  let demoRunning = false;
+
   function setDemoButtonState(running) {
+    demoRunning = running;
     const btn = document.getElementById("demo-btn");
-    btn.disabled = running;
-    btn.textContent = running ? "● Demo running..." : "▶ Run Live Demo";
-    btn.style.opacity = running ? "0.6" : "1";
-    btn.style.cursor = running ? "not-allowed" : "pointer";
+    btn.disabled = false; // stays clickable: while running it becomes a Stop button
+    btn.textContent = running ? "■ Stop demo" : "▶ Run Live Demo";
+    btn.style.opacity = "1";
+    btn.style.cursor = "pointer";
   }
 
-  async function handleStartDemo() {
+  async function handleDemoClick() {
+    if (demoRunning) {
+      try {
+        await stopLiveDemo(); // the button flips back when the server reports demoStatus
+      } catch (err) {
+        alert(`Couldn't stop demo: ${err.message}`);
+      }
+      return;
+    }
     setDemoButtonState(true);
     try {
       await startLiveDemo();
     } catch (err) {
-      alert(`Couldn't start demo: ${err.message}`);
-      setDemoButtonState(false);
+      // 409 = a run is already going (e.g. page was reloaded mid-demo): just show Stop.
+      if (!/already in progress/i.test(err.message)) {
+        alert(`Couldn't start demo: ${err.message}`);
+        setDemoButtonState(false);
+      }
     }
   }
 

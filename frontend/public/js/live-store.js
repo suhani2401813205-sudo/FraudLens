@@ -258,4 +258,11 @@ async function startLiveDemo() {
   return body;
 }
 
+async function stopLiveDemo() {
+  const response = await fetch(`${NODE_URL}/api/demo/stop`, { method: "POST" });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || `Could not stop demo (${response.status})`);
+  return body;
+}
+
 document.addEventListener("DOMContentLoaded", initLiveStore);
