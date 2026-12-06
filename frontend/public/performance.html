@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FraudLens — Model Performance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<style>
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:24px;}
+  .cm{display:grid; grid-template-columns:auto 1fr 1fr; gap:6px; padding:18px; font-size:12.5px; align-items:stretch;}
+  .cm .h{color:var(--text-muted); text-align:center; padding:4px;}
+  .cm .cell{border-radius:8px; padding:14px 8px; text-align:center; background:var(--surface-2);}
+  .cm .cell b{display:block; font-family:'JetBrains Mono',monospace; font-size:20px; margin-bottom:2px;}
+  .cm .ok{background:var(--risk-low-bg); color:var(--risk-low);}
+  .cm .bad{background:var(--risk-high-bg); color:var(--risk-high);}
+  .bar-row{display:grid; grid-template-columns:170px 1fr 52px; gap:10px; align-items:center; padding:7px 18px; font-size:12.5px;}
+  .bar-row .name{font-family:'JetBrains Mono',monospace; color:var(--text-muted); font-size:12px;}
+  .bar{height:8px; border-radius:4px; background:var(--surface-2); overflow:hidden;}
+  .bar > span{display:block; height:100%; background:var(--accent);}
+  .notes{padding:6px 20px 14px; font-size:13px; line-height:1.65; color:var(--text-muted);}
+  .notes li{margin:10px 0 10px 18px;}
+  .notes strong{color:var(--text);}
+  @media (max-width:800px){.grid2{grid-template-columns:1fr;} .bar-row{grid-template-columns:120px 1fr 44px;}}
+</style>
+</head>
+<body data-page="performance">
+<div class="app">
+
+  <div class="sidebar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+        <circle cx="11" cy="11" r="8" stroke="#43CBB4" stroke-width="2"/>
+        <line x1="16.8" y1="16.8" x2="22" y2="22" stroke="#43CBB4" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-name">FraudLens</span>
+    </div>
+    <div class="nav">
+      <a class="nav-item" data-page="monitor" href="index.html">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
+        Live Monitor
+      </a>
+      <a class="nav-item" data-page="detail" href="transaction.html">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4M7 21h10a2 2 0 002-2V7l-4-4H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+        Transaction Detail
+      </a>
+      <a class="nav-item" data-page="network" href="network.html">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 7.2L10 16M15.8 7.2L14 16M8.3 6h7.4"/></svg>
+        Network View
+      </a>
+      <a class="nav-item" data-page="rules" href="rules.html">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z"/></svg>
+        Alerts &amp; Rules
+      </a>
+      <a class="nav-item" data-page="performance" href="performance.html">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+        Model Performance
+      </a>
+    </div>
+    <div class="sidebar-foot">
+      <div class="org">NovaBank</div>
+      <div>Analyst · S. Patil</div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="topbar-title">NovaBank · <strong>Model Performance</strong></div>
+    </div>
+
+    <div class="page">
+      <div class="section-head">
+        <div class="section-title">Held-out test results</div>
+        <div class="section-note">RandomForest (100 trees, balanced class weights) · scored on data the model never trained on</div>
+      </div>
+      <div class="kpi-row" id="kpis"></div>
+
+      <div class="grid2">
+        <div>
+          <div class="section-head"><div class="section-title">Confusion matrix</div><div class="section-note">threshold <span id="thr"></span></div></div>
+          <div class="panel"><div class="cm" id="cm"></div></div>
+        </div>
+        <div>
+          <div class="section-head"><div class="section-title">Top features</div><div class="section-note">RandomForest importance</div></div>
+          <div class="panel" style="padding:10px 0;" id="features"></div>
+        </div>
+      </div>
+
+      <div class="section-head"><div class="section-title">Threshold sweep</div><div class="section-note">precision and recall at different cut-offs</div></div>
+      <div class="panel" style="margin-bottom:24px;">
+        <table>
+          <thead><tr><th>Threshold</th><th>Precision</th><th>Recall</th><th>Transactions flagged</th></tr></thead>
+          <tbody id="sweep"></tbody>
+        </table>
+      </div>
+
+      <div class="section-head"><div class="section-title">How to read these numbers</div><div class="section-note">read this before quoting them</div></div>
+      <div class="panel">
+        <ul class="notes">
+          <li><strong>These scores are near-perfect, and that is a property of the dataset, not proof of a perfect detector.</strong> PaySim is synthetic: its fraud transactions drain the sender's account, so balance-based features give the label away. The top two features here are <code>orig_balance_error</code> and <code>balance_change_orig</code>, both derived from the sender's balances.</li>
+          <li><strong>Accuracy would be meaningless.</strong> Only ~0.13% of transactions are fraud, so a model that flags nothing is already 99.87% "accurate". Precision, recall and PR-AUC are the metrics to look at.</li>
+          <li><strong>The flat threshold sweep points the same way.</strong> Results barely change from 0.2 to 0.7, meaning the model is very confident on almost every case. On messier real-world data, thresholds trade precision against recall far more.</li>
+          <li><strong>What it did miss:</strong> 4 of 1,643 fraud transactions (0.24%), with zero false alarms among 1.27 million normal ones.</li>
+          <li><strong>Planned checks:</strong> retrain without the balance-derived features, evaluate on a time-based split, and compare against a simple logistic-regression baseline, to see how much of this result is the dataset and how much is the model.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/live-store.js"></script>
+<script>
+  // Numbers from ml/evaluate.py (run on data/processed/test.csv) - saved in ml/metrics.json
+  const M = {
+    test_rows: 1272524, fraud_rows: 1643, fraud_rate_pct: 0.1291, threshold: 0.5,
+    cm: { tn: 1270881, fp: 0, fn: 4, tp: 1639 },
+    precision: 1.0, recall: 0.9976, f1: 0.9988, pr_auc: 0.9976, roc_auc: 0.9988,
+    sweep: [
+      [0.2, 1.0, 0.9976, 1639], [0.3, 1.0, 0.9976, 1639], [0.4, 1.0, 0.9976, 1639], [0.5, 1.0, 0.9976, 1639],
+      [0.6, 1.0, 0.9976, 1639], [0.7, 1.0, 0.9976, 1639], [0.8, 1.0, 0.9921, 1630],
+    ],
+    features: [
+      ["orig_balance_error", 0.3547], ["balance_change_orig", 0.2271], ["newbalanceOrig", 0.128], ["oldbalanceOrg", 0.0881],
+      ["amount", 0.0485], ["type_PAYMENT", 0.0393], ["step", 0.0225], ["balance_change_dest", 0.0192],
+    ],
+  };
+  const n = (x) => x.toLocaleString("en-IN");
+  const pct = (x) => (x * 100).toFixed(2) + "%";
+
+  document.getElementById("kpis").innerHTML = [
+    ["Recall", pct(M.recall), `${n(M.cm.tp)} of ${n(M.fraud_rows)} fraud caught`],
+    ["Precision", pct(M.precision), `${n(M.cm.fp)} false alarms`],
+    ["PR-AUC", M.pr_auc.toFixed(4), "the key metric for rare fraud"],
+    ["Test set", n(M.test_rows), `${n(M.fraud_rows)} fraud · ${M.fraud_rate_pct}% of rows`],
+  ].map(([l, v, s]) => `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-value">${v}</div><div class="kpi-sub">${s}</div></div>`).join("");
+
+  document.getElementById("thr").textContent = M.threshold;
+  document.getElementById("cm").innerHTML = `
+    <div></div><div class="h">Predicted normal</div><div class="h">Predicted fraud</div>
+    <div class="h" style="align-self:center;">Actually normal</div>
+    <div class="cell ok"><b>${n(M.cm.tn)}</b>true negatives</div>
+    <div class="cell ${M.cm.fp ? "bad" : ""}"><b>${n(M.cm.fp)}</b>false positives</div>
+    <div class="h" style="align-self:center;">Actually fraud</div>
+    <div class="cell ${M.cm.fn ? "bad" : ""}"><b>${n(M.cm.fn)}</b>false negatives</div>
+    <div class="cell ok"><b>${n(M.cm.tp)}</b>true positives</div>`;
+
+  const maxImp = Math.max(...M.features.map((f) => f[1]));
+  document.getElementById("features").innerHTML = M.features.map(([name, v]) =>
+    `<div class="bar-row"><span class="name">${name}</span><div class="bar"><span style="width:${(v / maxImp) * 100}%"></span></div><span>${(v * 100).toFixed(1)}%</span></div>`).join("");
+
+  document.getElementById("sweep").innerHTML = M.sweep.map(([t, p, r, f]) =>
+    `<tr${t === M.threshold ? ' style="background:var(--accent-dim);"' : ""}><td>${t}${t === M.threshold ? " (used)" : ""}</td><td>${pct(p)}</td><td>${pct(r)}</td><td>${n(f)}</td></tr>`).join("");
+</script>
+</body>
+</html>
