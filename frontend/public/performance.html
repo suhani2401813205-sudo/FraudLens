@@ -86,6 +86,14 @@
         </div>
       </div>
 
+      <div class="section-head"><div class="section-title">Ablation: what the engineered features add</div><div class="section-note">same model, same split, same threshold</div></div>
+      <div class="panel" style="margin-bottom:24px;">
+        <table>
+          <thead><tr><th>Model</th><th>Precision</th><th>Recall</th><th>F1</th><th>Fraud missed</th><th>False alarms</th></tr></thead>
+          <tbody id="ablation"></tbody>
+        </table>
+      </div>
+
       <div class="section-head"><div class="section-title">Threshold sweep</div><div class="section-note">precision and recall at different cut-offs</div></div>
       <div class="panel" style="margin-bottom:24px;">
         <table>
@@ -97,11 +105,12 @@
       <div class="section-head"><div class="section-title">How to read these numbers</div><div class="section-note">read this before quoting them</div></div>
       <div class="panel">
         <ul class="notes">
-          <li><strong>These scores are near-perfect, and that is a property of the dataset, not proof of a perfect detector.</strong> PaySim is synthetic: its fraud transactions drain the sender's account, so balance-based features give the label away. The top two features here are <code>orig_balance_error</code> and <code>balance_change_orig</code>, both derived from the sender's balances.</li>
+          <li><strong>These scores are near-perfect, and that is partly a property of the dataset, not proof of a perfect detector.</strong> PaySim is synthetic: its fraud transactions drain the sender's account, so balance-based features are extremely informative. The top two features are <code>orig_balance_error</code> and <code>balance_change_orig</code>, both derived from the sender's balances.</li>
+          <li><strong>The engineered features do real work.</strong> The ablation above removes the four balance features I engineered: recall falls from 99.76% to 77.78% and missed fraud rises from 4 to 365. The raw balances alone still catch about 78%, which shows how much signal this dataset hands to any model.</li>
           <li><strong>Accuracy would be meaningless.</strong> Only ~0.13% of transactions are fraud, so a model that flags nothing is already 99.87% "accurate". Precision, recall and PR-AUC are the metrics to look at.</li>
           <li><strong>The flat threshold sweep points the same way.</strong> Results barely change from 0.2 to 0.7, meaning the model is very confident on almost every case. On messier real-world data, thresholds trade precision against recall far more.</li>
           <li><strong>What it did miss:</strong> 4 of 1,643 fraud transactions (0.24%), with zero false alarms among 1.27 million normal ones.</li>
-          <li><strong>Planned checks:</strong> retrain without the balance-derived features, evaluate on a time-based split, and compare against a simple logistic-regression baseline, to see how much of this result is the dataset and how much is the model.</li>
+          <li><strong>Still to do:</strong> the split is a stratified random 80/20, so a time-based split is a harder and more realistic test; a simple logistic-regression baseline would also show how much the RandomForest adds.</li>
         </ul>
       </div>
     </div>
@@ -125,6 +134,11 @@
       ["amount", 0.0485], ["type_PAYMENT", 0.0393], ["step", 0.0225], ["balance_change_dest", 0.0192],
     ],
   };
+  // From the training notebook (cells 20 and 24): same split, with and without the 4 engineered balance features
+  M.ablation = [
+    ["All features (deployed model)", 1.0, 0.9976, 0.9988, 4, 0],
+    ["Without the 4 engineered features", 0.9816, 0.7778, 0.8679, 365, 24],
+  ];
   const n = (x) => x.toLocaleString("en-IN");
   const pct = (x) => (x * 100).toFixed(2) + "%";
 
@@ -148,6 +162,9 @@
   const maxImp = Math.max(...M.features.map((f) => f[1]));
   document.getElementById("features").innerHTML = M.features.map(([name, v]) =>
     `<div class="bar-row"><span class="name">${name}</span><div class="bar"><span style="width:${(v / maxImp) * 100}%"></span></div><span>${(v * 100).toFixed(1)}%</span></div>`).join("");
+
+  document.getElementById("ablation").innerHTML = M.ablation.map(([name, p, r, f, fn, fp]) =>
+    `<tr><td>${name}</td><td>${pct(p)}</td><td>${pct(r)}</td><td>${f.toFixed(4)}</td><td>${n(fn)}</td><td>${n(fp)}</td></tr>`).join("");
 
   document.getElementById("sweep").innerHTML = M.sweep.map(([t, p, r, f]) =>
     `<tr${t === M.threshold ? ' style="background:var(--accent-dim);"' : ""}><td>${t}${t === M.threshold ? " (used)" : ""}</td><td>${pct(p)}</td><td>${pct(r)}</td><td>${n(f)}</td></tr>`).join("");
